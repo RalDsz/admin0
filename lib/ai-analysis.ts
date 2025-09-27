@@ -144,7 +144,7 @@ class ForumAnalysisService {
 
   private async performAIAnalysis(posts: ForumPost[], comments: ForumComment[]): Promise<Omit<StressAnalysisResult, 'postCount' | 'commentCount' | 'timestamp'>> {
     // Try different model names that might be available
-    const modelNames = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-pro'];
+    const modelNames = ['gemini-2.5-flash'];
     let model;
     let lastError;
 
