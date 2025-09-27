@@ -1,0 +1,189 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import StressGraph from "./StressGraph";
+import MiniCalendar from "./MiniCalendar";
+import { useApiData } from "../hooks/useApiData";
+import {
+  initialStressPoints,
+  recentAlerts,
+  priorityCases,
+  type StressPoint,
+  type Appointment,
+} from "../data/sample";
+
+function useStressPolling(initial: StressPoint[], intervalMs = 10_000, maxPoints = 60) {
+  const [points, setPoints] = useState<StressPoint[]>(initial);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    async function fetchStressScore() {
+      try {
+        const response = await fetch('/api/stress');
+        const data = await response.json();
+        
+        if (data.score !== undefined) {
+          setPoints((prev) => {
+            const newPoint = {
+              timestampIso: data.timestamp || new Date().toISOString(),
+              score: data.score
+            };
+            const updated = [...prev, newPoint];
+            return updated.slice(-maxPoints);
+          });
+        }
+      } catch (error) {
+        console.error('Failed to fetch stress score:', error);
+        // Fallback to simulated data if API fails
+        const last = points[points.length - 1];
+        const nextScore = Math.max(0, Math.min(100, (last?.score ?? 50) + Math.round((Math.random() - 0.5) * 12)));
+        setPoints((prev) => {
+          const newPoint = {
+            timestampIso: new Date().toISOString(),
+            score: nextScore
+          };
+          const updated = [...prev, newPoint];
+          return updated.slice(-maxPoints);
+        });
+      }
+    }
+
+    function addPoint() {
+      fetchStressScore();
+    }
+
+    timer.current = window.setInterval(addPoint, intervalMs) as unknown as number;
+    return () => {
+      if (timer.current) window.clearInterval(timer.current);
+    };
+  }, [intervalMs, maxPoints, points]);
+
+  return points;
+}
+
+export default function Dashboard() {
+  const { appointments, therapists, users, loading, error } = useApiData();
+  const stressPoints = useStressPolling(initialStressPoints, 5_000, 90);
+
+  const activeApptLines = useMemo(() => {
+    if (!appointments || appointments.length === 0) {
+      return ['No appointments found'];
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const todayAppointments = appointments.filter(apt => apt.date === today && apt.status === 'scheduled');
+    
+    // Calculate this week's appointments (Monday to Sunday)
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    startOfWeek.setDate(now.getDate() - now.getDay() + 1); // Monday
+    startOfWeek.setHours(0, 0, 0, 0);
+    
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(startOfWeek.getDate() + 6); // Sunday
+    endOfWeek.setHours(23, 59, 59, 999);
+    
+    const thisWeekAppointments = appointments.filter(apt => {
+      const aptDate = new Date(apt.date);
+      return aptDate >= startOfWeek && aptDate <= endOfWeek && apt.status === 'scheduled';
+    });
+
+    // Find next appointment
+    const upcomingAppointments = appointments
+      .filter(apt => {
+        const aptDate = new Date(apt.date);
+        return aptDate >= new Date() && apt.status === 'scheduled';
+      })
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    const nextAppointment = upcomingAppointments[0];
+
+    const lines = [
+      `Today: ${todayAppointments.length}`,
+      `This week: ${thisWeekAppointments.length}`,
+    ];
+
+    if (nextAppointment) {
+      const nextDate = new Date(nextAppointment.date);
+      const nextTime = nextAppointment.startTime;
+      lines.push(`Next: ${nextDate.toLocaleDateString()} at ${nextTime}`);
+    } else {
+      lines.push('No upcoming appointments');
+    }
+
+    return lines;
+  }, [appointments]);
+
+  if (loading) {
+    return (
+      <div className="w-full max-w-7xl mx-auto">
+        <div className="flex items-center justify-center min-h-[400px]">
+          <div className="text-lg">Loading dashboard...</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-7xl mx-auto">
+      {error && (
+        <div className="mb-4 p-4 bg-yellow-100 border border-yellow-400 text-yellow-700 rounded">
+          {error}
+        </div>
+      )}
+      
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2">
+          <StressGraph title="Stress graph" points={stressPoints} />
+        </div>
+        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0a0a0a] p-4">
+          <h3 className="text-lg font-semibold mb-2">Active appointments</h3>
+          <ul className="text-sm space-y-1">
+            {activeApptLines.map((line, idx) => (
+              <li key={idx} className="rounded border p-2">{line}</li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0a0a0a] p-4">
+          <h3 className="text-lg font-semibold mb-2">Recent alerts</h3>
+          <ul className="space-y-2">
+            {recentAlerts.map((a) => (
+              <li key={a.id} className="rounded border p-2">
+                <div className="flex items-center justify-between">
+                  <div className="font-medium">{a.title}</div>
+                  <div className="text-xs text-black/60 dark:text-white/60">{new Date(a.createdAtIso).toLocaleString()}</div>
+                </div>
+                {a.detail ? <div className="text-sm text-black/70 dark:text-white/70">{a.detail}</div> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#0a0a0a] p-4">
+          <h3 className="text-lg font-semibold mb-2">Priority cases</h3>
+          <ul className="space-y-2">
+            {priorityCases.map((c) => (
+              <li key={c.id} className="rounded border p-2">
+                <div className="flex items-center justify-between">
+                  <div className="font-medium">{c.name}</div>
+                  <span className={`text-xs px-2 py-1 rounded-full border capitalize ${
+                    c.severity === 'critical' ? 'border-red-600 text-red-600' :
+                    c.severity === 'high' ? 'border-orange-600 text-orange-600' :
+                    c.severity === 'medium' ? 'border-amber-600 text-amber-600' : 'border-slate-500 text-slate-600'
+                  }`}>{c.severity}</span>
+                </div>
+                <div className="text-sm text-black/70 dark:text-white/70">{c.summary}</div>
+                <div className="text-xs text-black/60 dark:text-white/60 mt-1">Updated {new Date(c.updatedAtIso).toLocaleString()}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="lg:col-span-1">
+          <MiniCalendar appointments={appointments} therapists={therapists} users={users} />
+        </div>
+      </div>
+    </div>
+  );
+}
